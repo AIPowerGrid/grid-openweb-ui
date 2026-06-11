@@ -430,6 +430,33 @@ GITHUB_CLIENT_REDIRECT_URI = PersistentConfig(
     os.environ.get("GITHUB_CLIENT_REDIRECT_URI", ""),
 )
 
+# Discord OAuth2. Discord is NOT an OIDC provider (no discovery / id_token), so
+# it's wired with explicit OAuth2 endpoints like GitHub rather than the generic
+# OIDC provider. Scope "identify email" gives us the id (sub) + email we need.
+DISCORD_CLIENT_ID = PersistentConfig(
+    "DISCORD_CLIENT_ID",
+    "oauth.discord.client_id",
+    os.environ.get("DISCORD_CLIENT_ID", ""),
+)
+
+DISCORD_CLIENT_SECRET = PersistentConfig(
+    "DISCORD_CLIENT_SECRET",
+    "oauth.discord.client_secret",
+    os.environ.get("DISCORD_CLIENT_SECRET", ""),
+)
+
+DISCORD_CLIENT_SCOPE = PersistentConfig(
+    "DISCORD_CLIENT_SCOPE",
+    "oauth.discord.scope",
+    os.environ.get("DISCORD_CLIENT_SCOPE", "identify email"),
+)
+
+DISCORD_CLIENT_REDIRECT_URI = PersistentConfig(
+    "DISCORD_CLIENT_REDIRECT_URI",
+    "oauth.discord.redirect_uri",
+    os.environ.get("DISCORD_CLIENT_REDIRECT_URI", ""),
+)
+
 OAUTH_CLIENT_ID = PersistentConfig(
     "OAUTH_CLIENT_ID",
     "oauth.oidc.client_id",
@@ -682,6 +709,38 @@ def load_oauth_providers():
             "redirect_uri": GITHUB_CLIENT_REDIRECT_URI.value,
             "register": github_oauth_register,
             "sub_claim": "id",
+        }
+
+    if DISCORD_CLIENT_ID.value and DISCORD_CLIENT_SECRET.value:
+
+        def discord_oauth_register(client: OAuth):
+            client.register(
+                name="discord",
+                client_id=DISCORD_CLIENT_ID.value,
+                client_secret=DISCORD_CLIENT_SECRET.value,
+                access_token_url="https://discord.com/api/oauth2/token",
+                authorize_url="https://discord.com/oauth2/authorize",
+                api_base_url="https://discord.com/api",
+                userinfo_endpoint="https://discord.com/api/users/@me",
+                client_kwargs={
+                    "scope": DISCORD_CLIENT_SCOPE.value,
+                    **(
+                        {"timeout": int(OAUTH_TIMEOUT.value)}
+                        if OAUTH_TIMEOUT.value
+                        else {}
+                    ),
+                },
+                redirect_uri=DISCORD_CLIENT_REDIRECT_URI.value,
+            )
+
+        # Discord's /users/@me returns "username"/"global_name", not "name", and
+        # has no "picture" field, so map those claims for this provider.
+        OAUTH_PROVIDERS["discord"] = {
+            "name": "Discord",
+            "redirect_uri": DISCORD_CLIENT_REDIRECT_URI.value,
+            "register": discord_oauth_register,
+            "sub_claim": "id",
+            "username_claim": "username",
         }
 
     if (

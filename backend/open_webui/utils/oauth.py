@@ -1201,7 +1201,12 @@ class OAuthManager:
                         )
                     else:
                         picture_url = "/user.png"
-                    username_claim = auth_manager_config.OAUTH_USERNAME_CLAIM
+                    # Allow a provider to override the username claim (e.g.
+                    # Discord exposes "username", not the default "name").
+                    username_claim = (
+                        OAUTH_PROVIDERS[provider].get("username_claim")
+                        or auth_manager_config.OAUTH_USERNAME_CLAIM
+                    )
 
                     name = user_data.get(username_claim)
                     if not name:
