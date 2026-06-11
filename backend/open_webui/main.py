@@ -335,6 +335,7 @@ from open_webui.config import (
     ENABLE_GUEST_MODE,
     GUEST_MESSAGE_LIMIT,
     GUEST_MODEL_ID,
+    ENABLE_WEB3_LOGIN,
     ENABLE_LOGIN_FORM,
     ENABLE_API_KEY,
     ENABLE_API_KEY_ENDPOINT_RESTRICTIONS,
@@ -1758,6 +1759,7 @@ async def get_app_config(request: Request):
             "enable_signup": app.state.config.ENABLE_SIGNUP,
             "enable_login_form": app.state.config.ENABLE_LOGIN_FORM,
             "enable_guest_mode": bool(WEBUI_AUTH and ENABLE_GUEST_MODE.value),
+            "enable_web3_login": bool(WEBUI_AUTH and ENABLE_WEB3_LOGIN.value),
             "enable_websocket": ENABLE_WEBSOCKET_SUPPORT,
             "enable_version_update_check": ENABLE_VERSION_UPDATE_CHECK,
             **(

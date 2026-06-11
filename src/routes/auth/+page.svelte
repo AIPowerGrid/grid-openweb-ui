@@ -14,7 +14,9 @@
 		getSessionUser,
 		userSignIn,
 		userSignUp,
-		guestSignIn
+		guestSignIn,
+		getWeb3Nonce,
+		web3SignIn
 	} from '$lib/apis/auths';
 
 	import { WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
@@ -59,6 +61,39 @@
 
 			goto(redirectPath);
 			localStorage.removeItem('redirectPath');
+		}
+	};
+
+	const walletSignInHandler = async () => {
+		const eth = (window as any).ethereum;
+		if (!eth) {
+			toast.error(
+				$i18n.t('No Ethereum wallet detected. Install MetaMask or a compatible wallet.')
+			);
+			return;
+		}
+		try {
+			const [address] = await eth.request({ method: 'eth_requestAccounts' });
+			const { nonce } = await getWeb3Nonce();
+
+			// EIP-4361 (SIWE) message — same shape the AIPG art gallery uses.
+			const message = `${window.location.host} wants you to sign in with your Ethereum account:\n${address}\n\nSign in to ${$WEBUI_NAME}\n\nURI: ${window.location.origin}\nVersion: 1\nChain ID: 8453\nNonce: ${nonce}\nIssued At: ${new Date().toISOString()}`;
+
+			// hex-encode for personal_sign compatibility across wallets
+			const msgHex =
+				'0x' +
+				Array.from(new TextEncoder().encode(message))
+					.map((b) => b.toString(16).padStart(2, '0'))
+					.join('');
+			const signature = await eth.request({
+				method: 'personal_sign',
+				params: [msgHex, address]
+			});
+
+			const sessionUser = await web3SignIn(message, signature, address);
+			await setSessionUser(sessionUser);
+		} catch (error) {
+			toast.error(`${error?.message ?? error}`);
 		}
 	};
 
@@ -250,9 +285,9 @@
 					</div>
 				{:else}
 					<div class="my-auto flex flex-col justify-center items-center">
-						<div class=" sm:max-w-md my-auto pb-10 w-full dark:text-gray-100">
+						<div class=" sm:max-w-md my-auto pb-10 w-full dark:text-gray-100 flex flex-col">
 							{#if $config?.metadata?.auth_logo_position === 'center'}
-								<div class="flex justify-center mb-6">
+								<div class="flex justify-center mb-6 order-1">
 						<img
 							id="logo"
 							crossorigin="anonymous"
@@ -262,35 +297,80 @@
 						/>
 								</div>
 							{/if}
+							<!-- Layout order (flex `order-*` on the parent column): title, then
+							     wallet + social sign-in front and center, then the email form
+							     as the secondary option. DOM order is unchanged for the big
+							     OAuth block below; only CSS order moves it up. -->
+							<div class="mb-1 order-2">
+								<div class=" text-2xl font-medium">
+									{#if $config?.onboarding ?? false}
+										{$i18n.t(`Get started with {{WEBUI_NAME}}`, { WEBUI_NAME: $WEBUI_NAME })}
+									{:else if mode === 'ldap'}
+										{$i18n.t(`Sign in to {{WEBUI_NAME}} with LDAP`, { WEBUI_NAME: $WEBUI_NAME })}
+									{:else if mode === 'signin'}
+										{$i18n.t(`Sign in to {{WEBUI_NAME}}`, { WEBUI_NAME: $WEBUI_NAME })}
+									{:else}
+										{$i18n.t(`Sign up to {{WEBUI_NAME}}`, { WEBUI_NAME: $WEBUI_NAME })}
+									{/if}
+								</div>
+
+								{#if $config?.onboarding ?? false}
+									<div class="mt-1 text-xs font-medium text-gray-600 dark:text-gray-500">
+										ⓘ {$WEBUI_NAME}
+										{$i18n.t(
+											'does not make any external connections, and your data stays securely on your locally hosted server.'
+										)}
+									</div>
+								{/if}
+							</div>
+
+							{#if $config?.features?.enable_web3_login}
+								<div class="flex flex-col order-3 mt-4">
+									<button
+										class="flex justify-center items-center bg-gray-700/5 hover:bg-gray-700/10 dark:bg-gray-100/5 dark:hover:bg-gray-100/10 dark:text-gray-300 dark:hover:text-white transition w-full rounded-full font-medium text-sm py-2.5"
+										type="button"
+										on:click={walletSignInHandler}
+									>
+										<svg
+											viewBox="0 0 24 24"
+											fill="none"
+											stroke="currentColor"
+											stroke-width="1.8"
+											stroke-linecap="round"
+											stroke-linejoin="round"
+											class="size-5 mr-3"
+											xmlns="http://www.w3.org/2000/svg"
+										>
+											<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4" />
+											<path d="M3 5v14a2 2 0 0 0 2 2h16v-5" />
+											<path d="M18 12a2 2 0 0 0 0 4h4v-4Z" />
+										</svg>
+										<span>{$i18n.t('Continue with Wallet')}</span>
+									</button>
+
+									{#if Object.keys($config?.oauth?.providers ?? {}).length === 0}
+										<!-- no OAuth configured: provide the "or" divider ourselves -->
+										<div class="inline-flex items-center justify-center w-full">
+											<hr class="w-32 h-px my-4 border-0 dark:bg-gray-100/10 bg-gray-700/10" />
+											{#if $config?.features.enable_login_form || $config?.features.enable_ldap || form}
+												<span
+													class="px-3 text-sm font-medium text-gray-900 dark:text-white bg-transparent"
+													>{$i18n.t('or')}</span
+												>
+											{/if}
+											<hr class="w-32 h-px my-4 border-0 dark:bg-gray-100/10 bg-gray-700/10" />
+										</div>
+									{/if}
+								</div>
+							{/if}
+
 							<form
-								class=" flex flex-col justify-center"
+								class=" flex flex-col justify-center order-10"
 								on:submit={(e) => {
 									e.preventDefault();
 									submitHandler();
 								}}
 							>
-								<div class="mb-1">
-									<div class=" text-2xl font-medium">
-										{#if $config?.onboarding ?? false}
-											{$i18n.t(`Get started with {{WEBUI_NAME}}`, { WEBUI_NAME: $WEBUI_NAME })}
-										{:else if mode === 'ldap'}
-											{$i18n.t(`Sign in to {{WEBUI_NAME}} with LDAP`, { WEBUI_NAME: $WEBUI_NAME })}
-										{:else if mode === 'signin'}
-											{$i18n.t(`Sign in to {{WEBUI_NAME}}`, { WEBUI_NAME: $WEBUI_NAME })}
-										{:else}
-											{$i18n.t(`Sign up to {{WEBUI_NAME}}`, { WEBUI_NAME: $WEBUI_NAME })}
-										{/if}
-									</div>
-
-									{#if $config?.onboarding ?? false}
-										<div class="mt-1 text-xs font-medium text-gray-600 dark:text-gray-500">
-											ⓘ {$WEBUI_NAME}
-											{$i18n.t(
-												'does not make any external connections, and your data stays securely on your locally hosted server.'
-											)}
-										</div>
-									{/if}
-								</div>
 
 								{#if $config?.features.enable_login_form || $config?.features.enable_ldap || form}
 									<div class="flex flex-col mt-4">
@@ -430,7 +510,9 @@
 							</form>
 
 							{#if Object.keys($config?.oauth?.providers ?? {}).length > 0}
-								<div class="inline-flex items-center justify-center w-full">
+								<!-- order-5 puts the "or" divider between the social buttons
+								     (order-4) and the email form (order-10) -->
+								<div class="inline-flex items-center justify-center w-full order-5">
 									<hr class="w-32 h-px my-4 border-0 dark:bg-gray-100/10 bg-gray-700/10" />
 									{#if $config?.features.enable_login_form || $config?.features.enable_ldap || form}
 										<span
@@ -441,7 +523,7 @@
 
 									<hr class="w-32 h-px my-4 border-0 dark:bg-gray-100/10 bg-gray-700/10" />
 								</div>
-								<div class="flex flex-col space-y-2">
+								<div class="flex flex-col space-y-2 order-4 mt-2">
 									{#if $config?.oauth?.providers?.google}
 										<button
 											class="flex justify-center items-center bg-gray-700/5 hover:bg-gray-700/10 dark:bg-gray-100/5 dark:hover:bg-gray-100/10 dark:text-gray-300 dark:hover:text-white transition w-full rounded-full font-medium text-sm py-2.5"
@@ -584,7 +666,7 @@
 							{/if}
 
 							{#if $config?.features.enable_ldap && $config?.features.enable_login_form}
-								<div class="mt-2">
+								<div class="mt-2 order-11">
 									<button
 										class="flex justify-center items-center text-xs w-full text-center underline"
 										type="button"

@@ -41,6 +41,8 @@ from open_webui.config import (
     ENABLE_LDAP,
     ENABLE_GUEST_MODE,
     GUEST_EMAIL_DOMAIN,
+    ENABLE_WEB3_LOGIN,
+    WEB3_EMAIL_DOMAIN,
 )
 from pydantic import BaseModel
 
@@ -768,6 +770,132 @@ async def guest_signin(request: Request, response: Response):
         raise
     except Exception as err:
         log.error(f"Guest signin error: {str(err)}")
+        raise HTTPException(500, detail="An internal error occurred.")
+
+
+############################
+# Web3 (SIWE) login
+############################
+
+# Server-issued nonces with TTL so a signature can't be replayed. In-memory is
+# fine for a single container; worst case a restart invalidates pending nonces.
+_WEB3_NONCES: dict = {}
+_WEB3_NONCE_TTL = 300
+
+
+class Web3VerifyForm(BaseModel):
+    message: str
+    signature: str
+    address: str
+
+
+@router.post("/web3/nonce")
+async def web3_nonce():
+    if not WEBUI_AUTH or not ENABLE_WEB3_LOGIN.value:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED
+        )
+    now = time.time()
+    for n in [n for n, exp in _WEB3_NONCES.items() if exp < now]:
+        _WEB3_NONCES.pop(n, None)
+    nonce = uuid.uuid4().hex
+    _WEB3_NONCES[nonce] = now + _WEB3_NONCE_TTL
+    return {"nonce": nonce}
+
+
+@router.post("/web3/verify", response_model=SessionUserResponse)
+async def web3_verify(request: Request, response: Response, form_data: Web3VerifyForm):
+    """Verify a SIWE-style signed message and sign the wallet in.
+
+    The wallet address recovered from the signature is the identity (the
+    claimed address is only cross-checked); users are keyed by
+    oauth_sub = "web3@<address>" so the same wallet always maps to the
+    same account.
+    """
+    if not WEBUI_AUTH or not ENABLE_WEB3_LOGIN.value:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED
+        )
+
+    try:
+        from eth_account import Account
+        from eth_account.messages import encode_defunct
+    except ImportError:
+        log.error("eth-account not installed; web3 login unavailable")
+        raise HTTPException(501, detail="Web3 login is not available.")
+
+    # The nonce inside the signed message must be one we issued (single use).
+    m = re.search(r"Nonce: ([0-9a-fA-F]+)", form_data.message)
+    nonce = m.group(1) if m else None
+    if not nonce or _WEB3_NONCES.pop(nonce, 0) < time.time():
+        raise HTTPException(401, detail="Invalid or expired nonce. Please retry.")
+
+    try:
+        recovered = Account.recover_message(
+            encode_defunct(text=form_data.message), signature=form_data.signature
+        )
+    except Exception:
+        raise HTTPException(401, detail="Signature verification failed.")
+
+    if recovered.lower() != form_data.address.lower():
+        raise HTTPException(401, detail="Signature does not match the address.")
+
+    address = recovered.lower()
+    sub = f"web3@{address}"
+
+    try:
+        user = Users.get_user_by_oauth_sub(sub)
+        if not user:
+            user = Auths.insert_new_auth(
+                f"{address}@{WEB3_EMAIL_DOMAIN}",
+                get_password_hash(str(uuid.uuid4())),  # random, never used
+                f"{address[:6]}…{address[-4:]}",
+                "/user.png",
+                role="user",
+                oauth_sub=sub,
+            )
+        if not user:
+            raise HTTPException(500, detail=ERROR_MESSAGES.CREATE_USER_ERROR)
+
+        expires_delta = parse_duration(request.app.state.config.JWT_EXPIRES_IN)
+        expires_at = None
+        if expires_delta:
+            expires_at = int(time.time()) + int(expires_delta.total_seconds())
+
+        token = create_token(data={"id": user.id}, expires_delta=expires_delta)
+
+        response.set_cookie(
+            key="token",
+            value=token,
+            expires=(
+                datetime.datetime.fromtimestamp(expires_at, datetime.timezone.utc)
+                if expires_at
+                else None
+            ),
+            httponly=True,
+            samesite=WEBUI_AUTH_COOKIE_SAME_SITE,
+            secure=WEBUI_AUTH_COOKIE_SECURE,
+        )
+
+        user_permissions = get_permissions(
+            user.id, request.app.state.config.USER_PERMISSIONS
+        )
+
+        return {
+            "token": token,
+            "token_type": "Bearer",
+            "expires_at": expires_at,
+            "id": user.id,
+            "email": user.email,
+            "name": user.name,
+            "role": user.role,
+            "profile_image_url": user.profile_image_url,
+            "permissions": user_permissions,
+        }
+    except HTTPException:
+        raise
+    except Exception as err:
+        log.error(f"Web3 signin error: {str(err)}")
         raise HTTPException(500, detail="An internal error occurred.")
 
 

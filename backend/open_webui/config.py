@@ -1255,6 +1255,17 @@ GUEST_MODEL_ID = PersistentConfig(
 # Marker domain for guest accounts; also used by the frontend to detect guests.
 GUEST_EMAIL_DOMAIN = "guest.aipg.chat"
 
+# Web3 (Sign-In With Ethereum) login — wallet signs a nonce, backend recovers
+# the signer and maps it to a user via oauth_sub ("web3@0x..."). Same flow as
+# the AIPG art gallery. Requires the eth-account package.
+ENABLE_WEB3_LOGIN = PersistentConfig(
+    "ENABLE_WEB3_LOGIN",
+    "web3.enable",
+    os.environ.get("ENABLE_WEB3_LOGIN", "True").lower() == "true",
+)
+
+WEB3_EMAIL_DOMAIN = "wallet.aipg.chat"
+
 PENDING_USER_OVERLAY_TITLE = PersistentConfig(
     "PENDING_USER_OVERLAY_TITLE",
     "ui.pending_user_overlay_title",
