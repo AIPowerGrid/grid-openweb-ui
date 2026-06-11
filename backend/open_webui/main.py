@@ -332,6 +332,9 @@ from open_webui.config import (
     SHOW_ADMIN_DETAILS,
     JWT_EXPIRES_IN,
     ENABLE_SIGNUP,
+    ENABLE_GUEST_MODE,
+    GUEST_MESSAGE_LIMIT,
+    GUEST_MODEL_ID,
     ENABLE_LOGIN_FORM,
     ENABLE_API_KEY,
     ENABLE_API_KEY_ENDPOINT_RESTRICTIONS,
@@ -1349,6 +1352,11 @@ async def get_models(
 
     models = get_filtered_models(models, user)
 
+    # Guests only see the featured model (if one is configured), so the model
+    # selector can't offer anything the completion gate would reject anyway.
+    if (user.info or {}).get("guest") and GUEST_MODEL_ID.value:
+        models = [m for m in models if m.get("id") == GUEST_MODEL_ID.value]
+
     log.debug(
         f"/api/models returned filtered models accessible to the user: {json.dumps([model.get('id') for model in models])}"
     )
@@ -1406,6 +1414,25 @@ async def chat_completion(
     model_id = form_data.get("model", None)
     model_item = form_data.pop("model_item", {})
     tasks = form_data.pop("background_tasks", None)
+
+    # Guest gate: hard message cap + featured-model restriction, enforced
+    # server-side so the limit can't be dodged from the client.
+    guest_info = user.info or {}
+    if guest_info.get("guest"):
+        if GUEST_MODEL_ID.value and model_id != GUEST_MODEL_ID.value:
+            raise HTTPException(
+                status_code=403,
+                detail="Guests can only use the featured model. Create a free account to unlock all models.",
+            )
+        guest_used = guest_info.get("guest_messages", 0)
+        if guest_used >= GUEST_MESSAGE_LIMIT.value:
+            raise HTTPException(
+                status_code=403,
+                detail="You've used your free guest messages. Create a free account to keep chatting — it takes a few seconds.",
+            )
+        Users.update_user_by_id(
+            user.id, {"info": {**guest_info, "guest_messages": guest_used + 1}}
+        )
 
     metadata = {}
     try:
@@ -1730,6 +1757,7 @@ async def get_app_config(request: Request):
             "enable_api_key": app.state.config.ENABLE_API_KEY,
             "enable_signup": app.state.config.ENABLE_SIGNUP,
             "enable_login_form": app.state.config.ENABLE_LOGIN_FORM,
+            "enable_guest_mode": bool(WEBUI_AUTH and ENABLE_GUEST_MODE.value),
             "enable_websocket": ENABLE_WEBSOCKET_SUPPORT,
             "enable_version_update_check": ENABLE_VERSION_UPDATE_CHECK,
             **(

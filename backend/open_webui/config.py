@@ -1230,6 +1230,31 @@ DEFAULT_USER_ROLE = PersistentConfig(
     os.getenv("DEFAULT_USER_ROLE", "pending"),
 )
 
+# Guest mode — ChatGPT-style anonymous sessions. Visitors get an auto-created
+# throwaway account (isolated chats via the normal multi-user machinery), a
+# server-enforced message cap, and optionally a single featured model.
+ENABLE_GUEST_MODE = PersistentConfig(
+    "ENABLE_GUEST_MODE",
+    "guest.enable",
+    os.environ.get("ENABLE_GUEST_MODE", "False").lower() == "true",
+)
+
+GUEST_MESSAGE_LIMIT = PersistentConfig(
+    "GUEST_MESSAGE_LIMIT",
+    "guest.message_limit",
+    int(os.environ.get("GUEST_MESSAGE_LIMIT", "10")),
+)
+
+# If set, guests only see/use this model id; empty = all models they can access.
+GUEST_MODEL_ID = PersistentConfig(
+    "GUEST_MODEL_ID",
+    "guest.model_id",
+    os.environ.get("GUEST_MODEL_ID", ""),
+)
+
+# Marker domain for guest accounts; also used by the frontend to detect guests.
+GUEST_EMAIL_DOMAIN = "guest.aipg.chat"
+
 PENDING_USER_OVERLAY_TITLE = PersistentConfig(
     "PENDING_USER_OVERLAY_TITLE",
     "ui.pending_user_overlay_title",

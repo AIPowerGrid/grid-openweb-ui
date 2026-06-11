@@ -35,7 +35,13 @@ from open_webui.env import (
 )
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse, Response, JSONResponse
-from open_webui.config import OPENID_PROVIDER_URL, ENABLE_OAUTH_SIGNUP, ENABLE_LDAP
+from open_webui.config import (
+    OPENID_PROVIDER_URL,
+    ENABLE_OAUTH_SIGNUP,
+    ENABLE_LDAP,
+    ENABLE_GUEST_MODE,
+    GUEST_EMAIL_DOMAIN,
+)
 from pydantic import BaseModel
 
 from open_webui.utils.misc import parse_duration, validate_email_format
@@ -671,6 +677,98 @@ async def signup(request: Request, response: Response, form_data: SignupForm):
     except Exception as err:
         log.error(f"Signup error: {str(err)}")
         raise HTTPException(500, detail="An internal error occurred during signup.")
+
+
+############################
+# Guest (anonymous) session
+############################
+
+# Per-IP throttle so a script can't mint unlimited guest accounts. In-memory is
+# fine: worst case a restart resets the window.
+_GUEST_IP_WINDOW: dict = {}
+_GUEST_IP_LIMIT = 20  # new guest accounts per IP per hour
+_GUEST_IP_WINDOW_SECONDS = 3600
+
+
+@router.post("/guest", response_model=SessionUserResponse)
+async def guest_signin(request: Request, response: Response):
+    """Create an anonymous guest session (ChatGPT-style landing chat).
+
+    Each visitor gets a throwaway account so chats are isolated by the normal
+    multi-user machinery. Message cap + model restriction are enforced in the
+    completion endpoint; this only mints the identity.
+    """
+    if not WEBUI_AUTH or not ENABLE_GUEST_MODE.value:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED
+        )
+
+    ip = request.headers.get("x-real-ip") or (
+        request.client.host if request.client else "unknown"
+    )
+    now = time.time()
+    window = [t for t in _GUEST_IP_WINDOW.get(ip, []) if now - t < _GUEST_IP_WINDOW_SECONDS]
+    if len(window) >= _GUEST_IP_LIMIT:
+        raise HTTPException(429, detail="Too many guest sessions. Please sign up.")
+    window.append(now)
+    _GUEST_IP_WINDOW[ip] = window
+
+    try:
+        guest_tag = uuid.uuid4().hex[:12]
+        user = Auths.insert_new_auth(
+            f"guest-{guest_tag}@{GUEST_EMAIL_DOMAIN}",
+            get_password_hash(str(uuid.uuid4())),  # random, never used to log in
+            "Guest",
+            "/user.png",
+            role="user",
+        )
+        if not user:
+            raise HTTPException(500, detail=ERROR_MESSAGES.CREATE_USER_ERROR)
+
+        Users.update_user_by_id(
+            user.id, {"info": {"guest": True, "guest_messages": 0}}
+        )
+
+        expires_delta = parse_duration(request.app.state.config.JWT_EXPIRES_IN)
+        expires_at = None
+        if expires_delta:
+            expires_at = int(time.time()) + int(expires_delta.total_seconds())
+
+        token = create_token(data={"id": user.id}, expires_delta=expires_delta)
+
+        response.set_cookie(
+            key="token",
+            value=token,
+            expires=(
+                datetime.datetime.fromtimestamp(expires_at, datetime.timezone.utc)
+                if expires_at
+                else None
+            ),
+            httponly=True,
+            samesite=WEBUI_AUTH_COOKIE_SAME_SITE,
+            secure=WEBUI_AUTH_COOKIE_SECURE,
+        )
+
+        user_permissions = get_permissions(
+            user.id, request.app.state.config.USER_PERMISSIONS
+        )
+
+        return {
+            "token": token,
+            "token_type": "Bearer",
+            "expires_at": expires_at,
+            "id": user.id,
+            "email": user.email,
+            "name": user.name,
+            "role": user.role,
+            "profile_image_url": user.profile_image_url,
+            "permissions": user_permissions,
+        }
+    except HTTPException:
+        raise
+    except Exception as err:
+        log.error(f"Guest signin error: {str(err)}")
+        raise HTTPException(500, detail="An internal error occurred.")
 
 
 @router.get("/signout")

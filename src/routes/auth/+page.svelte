@@ -9,7 +9,13 @@
 	import { page } from '$app/stores';
 
 	import { getBackendConfig } from '$lib/apis';
-	import { ldapUserSignIn, getSessionUser, userSignIn, userSignUp } from '$lib/apis/auths';
+	import {
+		ldapUserSignIn,
+		getSessionUser,
+		userSignIn,
+		userSignUp,
+		guestSignIn
+	} from '$lib/apis/auths';
 
 	import { WEBUI_API_BASE_URL, WEBUI_BASE_URL } from '$lib/constants';
 	import { WEBUI_NAME, config, user, socket } from '$lib/stores';
@@ -170,6 +176,27 @@
 
 		await oauthCallbackHandler();
 		form = $page.url.searchParams.get('form');
+		if (form === 'signup' && !$config?.features.enable_ldap) {
+			mode = 'signup';
+		}
+
+		// Guest mode: drop visitors straight into an anonymous chat session
+		// (ChatGPT-style landing). Skipped when the user explicitly asked for
+		// the login/signup form (?form=...) or is mid-OAuth-callback.
+		if (
+			($config?.features?.enable_guest_mode ?? false) &&
+			$user === undefined &&
+			!form &&
+			!$page.url.searchParams.get('code')
+		) {
+			try {
+				const sessionUser = await guestSignIn();
+				await setSessionUser(sessionUser);
+				return;
+			} catch (error) {
+				toast.error(`${error}`);
+			}
+		}
 
 		loaded = true;
 		setLogoImage();

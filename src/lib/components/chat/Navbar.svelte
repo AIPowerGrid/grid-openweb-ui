@@ -20,6 +20,8 @@
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 
+	import { userSignOut } from '$lib/apis/auths';
+
 	import ShareChatModal from '../chat/ShareChatModal.svelte';
 	import ModelSelector from '../chat/ModelSelector.svelte';
 	import Tooltip from '../common/Tooltip.svelte';
@@ -217,30 +219,57 @@
 					{/if}
 
 					{#if $user !== undefined && $user !== null}
-						<UserMenu
-							className="max-w-[240px]"
-							role={$user?.role}
-							help={true}
-							on:show={(e) => {
-								if (e.detail === 'archived-chat') {
-									showArchivedChats.set(true);
-								}
-							}}
-						>
-							<div
-								class="select-none flex rounded-xl p-1.5 w-full hover:bg-gray-50 dark:hover:bg-gray-850 transition"
-							>
-								<div class=" self-center">
-									<span class="sr-only">{$i18n.t('User menu')}</span>
-									<img
-										src={$user?.profile_image_url}
-										class="size-6 object-cover rounded-full"
-										alt=""
-										draggable="false"
-									/>
-								</div>
+						{#if $user?.email?.endsWith('@guest.aipg.chat')}
+							<!-- Anonymous guest session: replace the user menu with
+							     sign-in/up actions (ChatGPT-style upper-right). -->
+							<div class="flex items-center gap-1.5 ml-1 shrink-0">
+								<button
+									class="px-3 py-1.5 text-sm font-medium rounded-full hover:bg-gray-50 dark:hover:bg-gray-850 transition"
+									on:click={async () => {
+										await userSignOut().catch(() => {});
+										localStorage.removeItem('token');
+										location.href = '/auth?form=signin';
+									}}
+								>
+									{$i18n.t('Log in')}
+								</button>
+								<button
+									class="px-3 py-1.5 text-sm font-medium rounded-full bg-black text-white hover:bg-gray-800 dark:bg-white dark:text-black dark:hover:bg-gray-200 transition"
+									on:click={async () => {
+										await userSignOut().catch(() => {});
+										localStorage.removeItem('token');
+										location.href = '/auth?form=signup';
+									}}
+								>
+									{$i18n.t('Sign up')}
+								</button>
 							</div>
-						</UserMenu>
+						{:else}
+							<UserMenu
+								className="max-w-[240px]"
+								role={$user?.role}
+								help={true}
+								on:show={(e) => {
+									if (e.detail === 'archived-chat') {
+										showArchivedChats.set(true);
+									}
+								}}
+							>
+								<div
+									class="select-none flex rounded-xl p-1.5 w-full hover:bg-gray-50 dark:hover:bg-gray-850 transition"
+								>
+									<div class=" self-center">
+										<span class="sr-only">{$i18n.t('User menu')}</span>
+										<img
+											src={$user?.profile_image_url}
+											class="size-6 object-cover rounded-full"
+											alt=""
+											draggable="false"
+										/>
+									</div>
+								</div>
+							</UserMenu>
+						{/if}
 					{/if}
 				</div>
 			</div>
