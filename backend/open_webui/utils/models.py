@@ -105,7 +105,11 @@ async def get_all_base_models(request: Request, user: UserModel = None):
         if request.app.state.config.ENABLE_OLLAMA_API
         else asyncio.sleep(0, result=[])
     )
-    grid_task = fetch_grid_models(request, user)
+    # Grid models now arrive through the native OpenAI connector
+    # (OPENAI_API_BASE_URL -> grid /v1), so the legacy grid_ injector is disabled
+    # to avoid duplicate models in the selector. The grid worker-stats endpoints
+    # in routers/grid_models.py stay available and unaffected.
+    grid_task = asyncio.sleep(0, result=[])
     function_task = get_function_models(request)
 
     openai_models, ollama_models, grid_models_list, function_models = await asyncio.gather(

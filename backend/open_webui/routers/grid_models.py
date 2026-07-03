@@ -118,10 +118,13 @@ router = APIRouter()
 # NOTE: API key is read from environment to avoid hardcoding secrets.
 AIPG_API_KEY = os.getenv("AIPG_API_KEY", "")
 GRID_BASE_URL = "https://api.aipowergrid.io"
-GRID_MODELS_ENDPOINT = f"{GRID_BASE_URL}/api/v2/status/models?type=text"
-GRID_WORKERS_ENDPOINT = f"{GRID_BASE_URL}/api/v2/workers?type=text"
-GRID_GENERATE_ENDPOINT = f"{GRID_BASE_URL}/api/v2/generate/text/async"
-GRID_STATUS_ENDPOINT = f"{GRID_BASE_URL}/api/v2/generate/text/status"
+# New grid (OpenAI-compatible /v1). Worker-stats panel reads these; text/image
+# generation is handled by Open WebUI's native OpenAI connector, not here.
+# /v1/status/models is public; /v1/workers needs the account key (apikey header).
+GRID_MODELS_ENDPOINT = f"{GRID_BASE_URL}/v1/status/models"
+GRID_WORKERS_ENDPOINT = f"{GRID_BASE_URL}/v1/workers"
+GRID_GENERATE_ENDPOINT = f"{GRID_BASE_URL}/v1/chat/completions"
+GRID_STATUS_ENDPOINT = f"{GRID_BASE_URL}/v1/status"
 
 class GridModel(BaseModel):
     name: str
@@ -178,6 +181,10 @@ class GridModelsProvider:
                         models: List[GridModel] = []
                         name_lookup: Dict[str, str] = {}
 
+                        # New grid /v1/status/models: [{name,count,type,
+                        # tokens_per_s,avg_ttft_s,avg_latency_s,max_context_length}].
+                        # No queue/eta in the OpenAI-compatible surface; surface
+                        # tokens_per_s as `performance` so the stats panel shows t/s.
                         for model_data in data:
                             if model_data.get("type") == "text":
                                 raw_name = model_data.get("name", "")
@@ -188,7 +195,7 @@ class GridModelsProvider:
                                     count=model_data.get("count", 0),
                                     queued=model_data.get("queued", 0.0),
                                     eta=model_data.get("eta", 0),
-                                    performance=model_data.get("performance", 0.0),
+                                    performance=model_data.get("tokens_per_s") or model_data.get("performance", 0.0) or 0.0,
                                 )
                                 models.append(model)
 
@@ -221,9 +228,13 @@ class GridModelsProvider:
                     if response.status == 200:
                         data = await response.json()
                         workers = []
-                        
-                        for worker_data in data:
-                            if worker_data.get("type") == "text" and worker_data.get("online"):
+
+                        # New grid /v1/workers: {"count":N,"workers":[{id,name,
+                        # models,job_types,online}]}. Filter text-capable + online.
+                        for worker_data in data.get("workers", []):
+                            job_types = [str(j).lower() for j in worker_data.get("job_types", [])]
+                            is_text = ("text" in job_types) or not job_types
+                            if is_text and worker_data.get("online", True):
                                 worker = GridWorker(
                                     name=worker_data.get("name", ""),
                                     models=[
@@ -231,13 +242,13 @@ class GridModelsProvider:
                                         for model in worker_data.get("models", [])
                                         if (sanitized := sanitize_grid_model_name(model))
                                     ],
-                                    performance=worker_data.get("performance", "0"),
+                                    performance=str(worker_data.get("performance", "0")),
                                     trusted=worker_data.get("trusted", False),
                                     maintenance_mode=worker_data.get("maintenance_mode", False),
-                                    online=worker_data.get("online", False)
+                                    online=worker_data.get("online", True)
                                 )
                                 workers.append(worker)
-                        
+
                         return workers
                     else:
                         logger.error(f"Failed to fetch Grid workers: {response.status}")
