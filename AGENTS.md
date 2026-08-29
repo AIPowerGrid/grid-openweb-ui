@@ -39,8 +39,9 @@ concrete detail in children. Delete stale notes instead of explaining history.
 The user-facing chat app for AI Power Grid (`aipg.chat`). A fork of **Open WebUI**
 (SvelteKit web + FastAPI backend, currently upstream v0.6.31) carrying AIPG-specific
 additions: Grid model integration, web3 wallet / guest / Discord login, and AIPG branding.
-It reaches the AI Power Grid coordinator (`api.aipowergrid.io`) over the grid's Horde-style
-async v2 API (`/api/v2/generate/...`), not an OpenAI-compatible endpoint.
+It reaches the AI Power Grid coordinator (`api.aipowergrid.io`) through the current
+OpenAI-compatible `/v1` model and chat-completions endpoints. The retired Horde-style async
+API must not be reintroduced.
 
 ## Ownership
 
@@ -61,7 +62,7 @@ async v2 API (`/api/v2/generate/...`), not an OpenAI-compatible endpoint.
   files (e.g. `routers/grid_models.py`) and new `PersistentConfig` keys over editing upstream
   logic in place. Do not reformat or restructure upstream files.
 - **AIPG surface area** (the only parts we own and must keep documented):
-  - `backend/open_webui/routers/grid_models.py` — Grid API model + chat integration.
+  - `backend/open_webui/routers/grid_models.py` — Grid model + chat integration over `/v1`.
   - `backend/open_webui/routers/auths.py` — web3 (SIWE) login, guest sessions (upstream file,
     AIPG-added endpoints).
   - `backend/open_webui/utils/oauth.py` + `config.py` — Discord provider, AIPG OAuth config.
